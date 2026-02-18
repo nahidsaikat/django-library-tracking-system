@@ -1,3 +1,4 @@
+from datetime import datetime
 from celery import shared_task
 from .models import Loan
 from django.core.mail import send_mail
@@ -18,3 +19,17 @@ def send_loan_notification(loan_id):
         )
     except Loan.DoesNotExist:
         pass
+
+
+@shared_task
+def check_overdue_loans():
+    for loan in Loan.objects.filter(is_returned=False).filter(due_date__le=datetime.now().date()):
+        member_email = loan.member.user.email
+        book_title = loan.book.title
+        send_mail(
+            subject='Your Book Loan is Over Due',
+            message=f'Hello {loan.member.user.username},\n\nYour loaned book "{book_title}" is over dued.\nPlease return it as soon as possible.',
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[member_email],
+            fail_silently=False,
+        )

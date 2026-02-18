@@ -1,9 +1,12 @@
+from datetime import datetime, timedelta
+
 from rest_framework import viewsets, status
 from rest_framework.response import Response
 from .models import Author, Book, Member, Loan
 from .serializers import AuthorSerializer, BookSerializer, MemberSerializer, LoanSerializer
 from rest_framework.decorators import action
 from django.utils import timezone
+from django.db.models import Count
 from .tasks import send_loan_notification
 
 class AuthorViewSet(viewsets.ModelViewSet):
@@ -11,8 +14,10 @@ class AuthorViewSet(viewsets.ModelViewSet):
     serializer_class = AuthorSerializer
 
 class BookViewSet(viewsets.ModelViewSet):
-    queryset = Book.objects.all()
     serializer_class = BookSerializer
+
+    def get_queryset(self):
+        return Book.objects.select_related("author")
 
     @action(detail=True, methods=['post'])
     def loan(self, request, pk=None):
@@ -49,6 +54,25 @@ class MemberViewSet(viewsets.ModelViewSet):
     queryset = Member.objects.all()
     serializer_class = MemberSerializer
 
+    @action(methods=['get'])
+    def top_active(self, request):
+        members = self.get_queryset().filter(loans__is_returned=False).annotate(loan_count=Count('loans')).order_by("loan_count")[:5]
+
+
 class LoanViewSet(viewsets.ModelViewSet):
     queryset = Loan.objects.all()
     serializer_class = LoanSerializer
+
+    @action(detail=True, methods=['post'])
+    def extend_due_date(self, request, pk=None):
+        loan = self.get_object()
+        additional_days = request.data.get('additional_days')
+
+        if additional_days < 0:
+            return Response({'error': 'Enter positive days.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if loan.due_date < datetime.now().date():
+            return Response({'error': 'Already due date.'}, status=status.HTTP_400_BAD_REQUEST)
+        loan.due_date = loan.due_date + timedelta(days=additional_days)
+        loan.save()
+        return Response({'status': 'Due date extended successfully.'}, status=status.HTTP_200_OK)
